@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2025 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -12,7 +12,7 @@ public final class EspBoxSizeSetting
 {
 	public EspBoxSizeSetting(String description)
 	{
-		super("Box size", description, BoxSize.values(), BoxSize.FANCY);
+		super("方框大小", description, BoxSize.values(), BoxSize.FANCY);
 	}
 	
 	public EspBoxSizeSetting(String name, String description, BoxSize selected)
@@ -27,8 +27,8 @@ public final class EspBoxSizeSetting
 	
 	public enum BoxSize
 	{
-		ACCURATE("Accurate", 0),
-		FANCY("Fancy", 0.1F);
+		ACCURATE("準確 (Accurate)", 0.0F),
+		FANCY("美觀 (Fancy)", 0.1F);
 		
 		private final String name;
 		private final float extraSize;

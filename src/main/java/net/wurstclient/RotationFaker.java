@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2025 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -67,6 +67,14 @@ public final class RotationFaker
 		player.setYaw(
 			RotationUtils.limitAngleChange(player.getYaw(), needed.yaw()));
 		player.setPitch(needed.pitch());
+	}
+	
+	public void faceCustom(float yaw, float pitch)
+	{
+		ClientPlayerEntity player = WurstClient.MC.player;
+		fakeRotation = true;
+		serverYaw = RotationUtils.limitAngleChange(player.getYaw(), yaw);
+		serverPitch = pitch;
 	}
 	
 	public void faceVectorClientIgnorePitch(Vec3d vec)

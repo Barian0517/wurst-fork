@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2025 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -77,5 +77,39 @@ public abstract class EntityMixin implements Nameable, EntityLike, CommandOutput
 		if(WurstClient.INSTANCE.getHax().trueSightHack
 			.shouldBeVisible((Entity)(Object)this))
 			cir.setReturnValue(false);
+	}
+	
+	@Inject(at = @At("HEAD"),
+		method = "Lnet/minecraft/entity/Entity;isGlowing()Z",
+		cancellable = true)
+	private void onIsGlowing(CallbackInfoReturnable<Boolean> cir)
+	{
+		if(WurstClient.INSTANCE == null || WurstClient.INSTANCE.getHax() == null)
+			return;
+			
+		Entity entity = (Entity)(Object)this;
+		
+		if(WurstClient.INSTANCE.getHax().neoEspHack.shouldGlow(entity))
+		{
+			cir.setReturnValue(true);
+		}
+	}
+	
+	@Inject(at = @At("HEAD"),
+		method = "Lnet/minecraft/entity/Entity;getTeamColorValue()I",
+		cancellable = true)
+	private void onGetTeamColorValue(CallbackInfoReturnable<Integer> cir)
+	{
+		if(WurstClient.INSTANCE == null || WurstClient.INSTANCE.getHax() == null)
+			return;
+			
+		Entity entity = (Entity)(Object)this;
+		
+		if(WurstClient.INSTANCE.getHax().neoEspHack.shouldGlow(entity))
+		{
+			java.awt.Color color = WurstClient.INSTANCE.getHax().neoEspHack.getEntityColor(entity);
+			if(color != null)
+				cir.setReturnValue(color.getRGB());
+		}
 	}
 }

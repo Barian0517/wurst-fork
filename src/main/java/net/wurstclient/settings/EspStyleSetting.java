@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2025 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -34,21 +34,29 @@ public final class EspStyleSetting extends EnumSetting<EspStyleSetting.EspStyle>
 		return getSelected().lines;
 	}
 	
+	public boolean hasOutline()
+	{
+		return getSelected().outline;
+	}
+	
 	public enum EspStyle
 	{
-		BOXES("Boxes only", true, false),
-		LINES("Lines only", false, true),
-		LINES_AND_BOXES("Lines and boxes", true, true);
+		BOXES("僅方框", true, false, false),
+		LINES("僅線條", false, true, false),
+		LINES_AND_BOXES("線條與方框", true, true, false);
 		
 		private final String name;
 		private final boolean boxes;
 		private final boolean lines;
+		private final boolean outline;
 		
-		private EspStyle(String name, boolean boxes, boolean lines)
+		private EspStyle(String name, boolean boxes, boolean lines,
+			boolean outline)
 		{
 			this.name = name;
 			this.boxes = boxes;
 			this.lines = lines;
+			this.outline = outline;
 		}
 		
 		public boolean hasBoxes()
@@ -59,6 +67,11 @@ public final class EspStyleSetting extends EnumSetting<EspStyleSetting.EspStyle>
 		public boolean hasLines()
 		{
 			return lines;
+		}
+		
+		public boolean hasOutline()
+		{
+			return outline;
 		}
 		
 		@Override

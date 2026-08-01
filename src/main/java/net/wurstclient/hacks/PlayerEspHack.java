@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2025 Wurst-Imperium and contributors.
+ * Copyright (c) 2014-2026 Wurst-Imperium and contributors.
  *
  * This source code is subject to the terms of the GNU General Public
  * License, version 3. If a copy of the GPL was not distributed with this
@@ -42,13 +42,13 @@ public final class PlayerEspHack extends Hack implements UpdateListener,
 	private final EspStyleSetting style =
 		new EspStyleSetting(EspStyle.LINES_AND_BOXES);
 	
-	private final EspBoxSizeSetting boxSize = new EspBoxSizeSetting(
-		"\u00a7lAccurate\u00a7r mode shows the exact hitbox of each player.\n"
-			+ "\u00a7lFancy\u00a7r mode shows slightly larger boxes that look better.");
+	private final EspBoxSizeSetting boxSize =
+		new EspBoxSizeSetting("\u00a7l準確\u00a7r 模式會顯示每個玩家最精確的碰撞箱。\n"
+			+ "\u00a7l美觀\u00a7r 模式會顯示稍微大一點的方框，看起來更好看。");
 	
-	private final EntityFilterList entityFilters = new EntityFilterList(
-		new FilterSleepingSetting("Won't show sleeping players.", false),
-		new FilterInvisibleSetting("Won't show invisible players.", false));
+	private final EntityFilterList entityFilters =
+		new EntityFilterList(new FilterSleepingSetting("不顯示睡眠中的玩家。", false),
+			new FilterInvisibleSetting("不顯示隱身的玩家。", false));
 	
 	private final ArrayList<PlayerEntity> players = new ArrayList<>();
 	
@@ -75,6 +75,8 @@ public final class PlayerEspHack extends Hack implements UpdateListener,
 		EVENTS.remove(UpdateListener.class, this);
 		EVENTS.remove(CameraTransformViewBobbingListener.class, this);
 		EVENTS.remove(RenderListener.class, this);
+		
+		// Remove glowing effect when disabled - Handled by Mixin now
 	}
 	
 	@Override
@@ -91,6 +93,7 @@ public final class PlayerEspHack extends Hack implements UpdateListener,
 		stream = entityFilters.applyTo(stream);
 		
 		players.addAll(stream.collect(Collectors.toList()));
+		
 	}
 	
 	@Override

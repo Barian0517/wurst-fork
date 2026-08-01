@@ -20,6 +20,7 @@ import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
 import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket.Mode;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
+import net.minecraft.util.Hand;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
@@ -46,6 +47,28 @@ import net.wurstclient.util.RotationUtils;
 public final class NeoBowKillHack extends Hack
 	implements UpdateListener, RenderListener, GUIRenderListener, StopUsingItemListener
 {
+	public enum AimMode
+	{
+		AUTO("自動 (Auto)", "基於真實物理速度計算"),
+		DELAY("延遲計算 (Delay)", "基於封包數推算延遲 (舊版)"),
+		PRECISE("精確微調 (Precise)", "與 NeoBowAimbot 相同的預判演算法");
+
+		private final String name;
+		private final String description;
+
+		private AimMode(String name, String description)
+		{
+			this.name = name;
+			this.description = description;
+		}
+
+		@Override
+		public String toString()
+		{
+			return name;
+		}
+	}
+
 	private final EnumSetting<Priority> priority =
 		new EnumSetting<>("優先級 (Priority)",
 			"決定優先攻擊哪個實體。\n" + "\u00a7l距離\u00a7r - 攻擊最近的實體。\n"
@@ -53,6 +76,13 @@ public final class NeoBowKillHack extends Hack
 				+ "\u00a7l角度+距離\u00a7r - 角度與距離的綜合，通常最能猜中你想打的目標。\n"
 				+ "\u00a7l血量\u00a7r - 攻擊最弱的實體。",
 			Priority.values(), Priority.ANGLE_DIST);
+	
+	private final EnumSetting<AimMode> aimMode = new EnumSetting<>("預判模式 (Aim Mode)",
+		"選擇預判演算法。\n"
+			+ "\u00a7l自動\u00a7r - 基於真實物理速度計算。\n"
+			+ "\u00a7l延遲計算\u00a7r - 舊版基於封包數的延遲計算。\n"
+			+ "\u00a7l精確微調\u00a7r - 與 NeoBowAimbot 相同的預判方式。",
+		AimMode.values(), AimMode.AUTO);
 	
 	private final TextFieldSetting packets = new TextFieldSetting(
 		"封包數量 (Packets)", "發送的封包數。預設 7000。發送越多傷害越高，但延遲越久。", "7000",
@@ -65,12 +95,33 @@ public final class NeoBowKillHack extends Hack
 			}
 		});
 		
+	private final SliderSetting packetProcessRate = new SliderSetting(
+		"伺服器處理速率 (Packet Rate)", "用於【自動】模式。伺服器每秒能處理的封包數。根據日誌，7000包約需450ms，速率約為15500。", 15500.0,
+		5000.0, 50000.0, 500.0, ValueDisplay.INTEGER);
+		
 	private final SliderSetting delayMultiplier = new SliderSetting(
-		"延遲倍率 (Delay Multiplier)", "微調預判延遲。系統會依照封包數推算基礎延遲 (例如 7000 = 0.7秒)，您可以透過此滑桿微調。1.0 代表不微調。", 1.0,
+		"延遲倍率 (Delay Multiplier)", "用於【延遲計算】模式。微調預判延遲。", 1.0,
 		0.0, 10.0, 0.05, ValueDisplay.DECIMAL);
+
+	private final SliderSetting predictMovement = new SliderSetting(
+		"移動預判強度 (Prediction)", "用於【精確微調】模式。控制動態移動預判強度。", 1.0,
+		0, 2, 0.05, ValueDisplay.PERCENTAGE);
 	
+	private final SliderSetting customVelocityMulti = new SliderSetting(
+		"初速度倍率 (Velocity Multi)", "用於【精確微調】模式。修正拋物線計算。", 10.0, 
+		0.1, 50.0, 0.1, ValueDisplay.DECIMAL);
+	
+
 	private final CheckboxSetting autoShoot = new CheckboxSetting(
 		"近防砲自動開火 (Auto CIWS)", "當周圍有目標時，自動為您拉弓，並在蓄力滿 (100%) 時自動發射。", false);
+		
+	private final SliderSetting shootInterval = new SliderSetting(
+		"發射總間隔 (Shoot Interval)", "兩次自動發射之間的總時間(秒)。系統會在拉滿弓後繼續按住，直到總時間達到此設定值才鬆手。最短 1 秒。", 1.0,
+		1.0, 10.0, 0.1, ValueDisplay.DECIMAL);
+
+	private final SliderSetting drawDelay = new SliderSetting(
+		"拉弓延遲 (Draw Delay)", "射出箭矢後，等待多久(秒)才開始拉下一發。", 0.0,
+		0.0, 5.0, 0.1, ValueDisplay.DECIMAL);
 		
 	private final EntityFilterList entityFilters =
 		EntityFilterList.genericCombat();
@@ -80,6 +131,8 @@ public final class NeoBowKillHack extends Hack
 	
 	private Entity target;
 	private float chargeFraction;
+	private int holdTimer = 0;
+	private int drawTimer = 0;
 	
 	public NeoBowKillHack()
 	{
@@ -87,9 +140,15 @@ public final class NeoBowKillHack extends Hack
 		
 		setCategory(Category.COMBAT);
 		addSetting(priority);
+		addSetting(aimMode);
 		addSetting(packets);
+		addSetting(packetProcessRate);
 		addSetting(delayMultiplier);
+		addSetting(predictMovement);
+		addSetting(customVelocityMulti);
 		addSetting(autoShoot);
+		addSetting(shootInterval);
+		addSetting(drawDelay);
 		
 		entityFilters.forEach(this::addSetting);
 		
@@ -103,6 +162,9 @@ public final class NeoBowKillHack extends Hack
 		WURST.getHax().neoBowAimbotHack.setEnabled(false);
 		WURST.getHax().arrowDmgHack.setEnabled(false);
 		WURST.getHax().bowAimbotHack.setEnabled(false);
+		
+		holdTimer = 0;
+		drawTimer = 0;
 		
 		// register event listeners
 		EVENTS.add(GUIRenderListener.class, this);
@@ -176,16 +238,33 @@ public final class NeoBowKillHack extends Hack
 		// Auto CIWS Logic
 		if(autoShoot.isChecked())
 		{
+			// Calculate how many ticks to hold AFTER fully charged (1 sec = 20 ticks)
+			double holdTimeSec = shootInterval.getValue() - 1.0;
+			if(holdTimeSec < 0) holdTimeSec = 0;
+			int maxHoldTicks = (int)(holdTimeSec * 20.0);
+			
 			if(item instanceof BowItem)
 			{
 				if(!player.isUsingItem())
 				{
-					MC.options.useKey.setPressed(true);
+					if(drawTimer > 0) {
+						drawTimer--;
+					} else {
+						MC.options.useKey.setPressed(true);
+						MC.interactionManager.interactItem(player, Hand.MAIN_HAND);
+						holdTimer = 0;
+					}
 				}
-				else if(chargeFraction >= 1.0f)
+				else if(player.isUsingItem() && chargeFraction >= 1.0f)
 				{
-					MC.options.useKey.setPressed(false);
-					MC.interactionManager.stopUsingItem(player);
+					if(holdTimer < maxHoldTicks) {
+						holdTimer++;
+					} else {
+						MC.options.useKey.setPressed(false);
+						MC.interactionManager.stopUsingItem(player);
+						holdTimer = 0;
+						drawTimer = (int)(drawDelay.getValue() * 20.0);
+					}
 				}
 			}
 			else if(item instanceof CrossbowItem)
@@ -194,18 +273,37 @@ public final class NeoBowKillHack extends Hack
 				if(!charged)
 				{
 					if(!player.isUsingItem())
-						MC.options.useKey.setPressed(true);
-					else if(chargeFraction >= 1.0f)
 					{
-						MC.options.useKey.setPressed(false);
-						MC.interactionManager.stopUsingItem(player);
+						if(drawTimer > 0) {
+							drawTimer--;
+						} else {
+							MC.options.useKey.setPressed(true);
+							MC.interactionManager.interactItem(player, Hand.MAIN_HAND);
+							holdTimer = 0;
+						}
+					}
+					else if(player.isUsingItem() && chargeFraction >= 1.0f)
+					{
+						if(holdTimer < maxHoldTicks) {
+							holdTimer++;
+						} else {
+							MC.options.useKey.setPressed(false);
+							MC.interactionManager.stopUsingItem(player);
+							holdTimer = 0;
+						}
 					}
 				}
 				else
 				{
 					// Shoot crossbow
-					MC.options.useKey.setPressed(false);
-					MC.interactionManager.interactItem(player, player.getActiveHand());
+					if(holdTimer < maxHoldTicks) {
+						holdTimer++;
+					} else {
+						MC.options.useKey.setPressed(false);
+						MC.interactionManager.interactItem(player, player.getActiveHand());
+						holdTimer = 0;
+						drawTimer = (int)(drawDelay.getValue() * 20.0);
+					}
 				}
 			}
 		}
@@ -214,31 +312,65 @@ public final class NeoBowKillHack extends Hack
 			return; // Not drawn enough to shoot properly
 			
 		// --- Client-Side Aim Locking ---
-		int p = Integer.parseInt(packets.getValue());
-		double baseDelaySec = p / 10000.0;
-		double actualDelaySec = baseDelaySec * delayMultiplier.getValue();
-		double delayTicks = actualDelaySec * 20.0;
+		double distance = RotationUtils.getEyesPos().distanceTo(target.getBoundingBox().getCenter());
+		double predictTicks = 0;
 		
-		Vec3d playerPos = RotationUtils.getEyesPos();
-		Vec3d targetCenter = target.getBoundingBox().getCenter();
+		switch(aimMode.getSelected())
+		{
+			case AUTO:
+				int ping = 0;
+				if(MC.getNetworkHandler() != null && MC.getNetworkHandler().getPlayerListEntry(MC.player.getUuid()) != null) {
+					ping = MC.getNetworkHandler().getPlayerListEntry(MC.player.getUuid()).getLatency();
+				}
+				double pCount = Integer.parseInt(packets.getValue());
+				predictTicks = (ping / 50.0) + (pCount / packetProcessRate.getValue()) * 20.0;
+				break;
+			case DELAY:
+				double baseDelaySec = Integer.parseInt(packets.getValue()) / 10000.0;
+				predictTicks = baseDelaySec * delayMultiplier.getValue() * 20.0;
+				break;
+			case PRECISE:
+				float baseProjVelocity = (item instanceof CrossbowItem) ? 3.15f : 3.0f;
+				float actualVelocity = baseProjVelocity * chargeFraction * (float)customVelocityMulti.getValue();
+				if (actualVelocity > 0)
+					predictTicks = (distance / actualVelocity) * predictMovement.getValue();
+				break;
+		}
 		
-		Vec3d targetVelocity = new Vec3d(target.getX() - target.prevX,
-			target.getY() - target.prevY, target.getZ() - target.prevZ);
-			
-		Vec3d predictedPos = new Vec3d(
-			targetCenter.x + (targetVelocity.x * delayTicks),
-			targetCenter.y, // Keep Y stable unless they are flying/falling fast? Often better to just aim at center mass.
-			targetCenter.z + (targetVelocity.z * delayTicks)
-		);
+		double targetX = target.getX() + (target.getX() - target.prevX) * predictTicks;
+		double targetY = target.getY();
+		if (aimMode.getSelected() != AimMode.PRECISE) {
+			targetY += target.getHeight() / 2.0;
+		}
+		double targetZ = target.getZ() + (target.getZ() - target.prevZ) * predictTicks;
 		
-		// Calculate direct rotations to predicted pos (no gravity drop because velocity is extreme)
-		double deltaX = predictedPos.x - playerPos.x;
-		double deltaZ = predictedPos.z - playerPos.z;
-		double deltaY = predictedPos.y - playerPos.y;
+		double posX = targetX - player.getX();
+		double posY = targetY - (player.getY() + player.getEyeHeight(player.getPose()));
+		double posZ = targetZ - player.getZ();
 		
-		float neededYaw = (float)Math.toDegrees(Math.atan2(deltaZ, deltaX)) - 90;
-		double hDistance = Math.sqrt(deltaX * deltaX + deltaZ * deltaZ);
-		float neededPitch = (float)-Math.toDegrees(Math.atan2(deltaY, hDistance));
+		float neededYaw = (float)Math.toDegrees(Math.atan2(posZ, posX)) - 90;
+		double hDistance = Math.sqrt(posX * posX + posZ * posZ);
+		
+		float neededPitch;
+		if(aimMode.getSelected() == AimMode.PRECISE)
+		{
+			float baseProjVelocity = (item instanceof CrossbowItem) ? 3.15f : 3.0f;
+			float actualVelocity = baseProjVelocity * chargeFraction * (float)customVelocityMulti.getValue();
+			double hDistanceSq = hDistance * hDistance;
+			float g = 0.05F;
+			float vSq = actualVelocity * actualVelocity;
+			float vPow4 = vSq * vSq;
+			double root = vPow4 - g * (g * hDistanceSq + 2 * posY * vSq);
+			if(root < 0 || Float.isNaN((float)root)) {
+				neededPitch = (float)-Math.toDegrees(Math.atan2(posY, hDistance));
+			} else {
+				neededPitch = (float)-Math.toDegrees(Math.atan((vSq - Math.sqrt(root)) / (g * hDistance)));
+			}
+		}
+		else
+		{
+			neededPitch = (float)-Math.toDegrees(Math.atan2(posY, hDistance));
+		}
 		
 		// Lock the screen (non-silent aim)
 		player.setYaw(neededYaw);
@@ -291,10 +423,31 @@ public final class NeoBowKillHack extends Hack
 			return;
 			
 		// Render prediction logic could go here
-		int p = Integer.parseInt(packets.getValue());
-		double baseDelaySec = p / 10000.0;
-		double actualDelaySec = baseDelaySec * delayMultiplier.getValue();
-		double delayTicks = actualDelaySec * 20.0;
+		double distance = RotationUtils.getEyesPos().distanceTo(target.getBoundingBox().getCenter());
+		double predictTicks = 0;
+		
+		switch(aimMode.getSelected())
+		{
+			case AUTO:
+				int ping = 0;
+				if(MC.getNetworkHandler() != null && MC.getNetworkHandler().getPlayerListEntry(MC.player.getUuid()) != null) {
+					ping = MC.getNetworkHandler().getPlayerListEntry(MC.player.getUuid()).getLatency();
+				}
+				double pCount = Integer.parseInt(packets.getValue());
+				predictTicks = (ping / 50.0) + (pCount / packetProcessRate.getValue()) * 20.0;
+				break;
+			case DELAY:
+				double baseDelaySec = Integer.parseInt(packets.getValue()) / 10000.0;
+				predictTicks = baseDelaySec * delayMultiplier.getValue() * 20.0;
+				break;
+			case PRECISE:
+				Item item = MC.player.getMainHandStack().getItem();
+				float baseProjVelocity = (item instanceof CrossbowItem) ? 3.15f : 3.0f;
+				float actualVelocity = baseProjVelocity * chargeFraction * (float)customVelocityMulti.getValue();
+				if(actualVelocity > 0)
+					predictTicks = (distance / actualVelocity) * predictMovement.getValue();
+				break;
+		}
 		
 		Box box = EntityUtils.getLerpedBox(target, partialTicks);
 		Vec3d center = box.getCenter();
@@ -303,7 +456,7 @@ public final class NeoBowKillHack extends Hack
 			target.getY() - target.prevY, target.getZ() - target.prevZ);
 			
 		// Predicted center
-		Vec3d predictedCenter = center.add(targetVelocity.multiply(delayTicks));
+		Vec3d predictedCenter = center.add(targetVelocity.multiply(predictTicks));
 		
 		// Shift the box to the predicted location
 		Vec3d diff = predictedCenter.subtract(center);
